@@ -2,6 +2,8 @@ package com.homenest.controller;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -10,8 +12,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.homenest.dto.DateChangeResponse;
 import com.homenest.exception.ApiException;
+import com.homenest.model.Booking;
 import com.homenest.service.BookingService;
+import java.time.LocalDate;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -72,5 +78,41 @@ class BookingControllerTest {
         .andExpect(content().string(not(containsString("Exception"))))
         .andExpect(content().string(not(containsString("at com."))))
         .andExpect(content().string(not(containsString("trace"))));
+  }
+
+  @Test
+  void changeDateResponseHasBookingFeeAndHistory() throws Exception {
+    Booking b = new Booking();
+    b.setId(5L);
+    DateChangeResponse h = new DateChangeResponse(1L, 5L, LocalDate.parse("2026-12-27"),
+        LocalDate.parse("2026-12-30"), 9, 0, LocalDate.parse("2026-12-18"));
+    when(bookingService.changeCheckInDate(eq(5L), any()))
+        .thenReturn(new BookingService.DateChangeResult(b, 0, List.of(h)));
+    mockMvc.perform(post("/api/bookings/5/change-date")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"newCheckInDate\":\"2026-12-30\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.booking.id").value(5))
+        .andExpect(jsonPath("$.fee").value(0))
+        .andExpect(jsonPath("$.history[0].oldCheckInDate").value("2026-12-27"))
+        .andExpect(jsonPath("$.history[0].noticeDays").value(9))
+        .andExpect(jsonPath("$.history[0].changedDate").value("2026-12-18"));
+  }
+
+  @Test
+  void changeDateMalformedJsonReturns400() throws Exception {
+    mockMvc.perform(post("/api/bookings/5/change-date")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"newCheckInDate\":"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.error").value("Invalid JSON payload"));
+  }
+
+  @Test
+  void dateChangesEndpointReturnsHistory() throws Exception {
+    when(bookingService.getDateChanges(5L)).thenReturn(List.of());
+    mockMvc.perform(get("/api/bookings/5/date-changes"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.history").isArray());
   }
 }

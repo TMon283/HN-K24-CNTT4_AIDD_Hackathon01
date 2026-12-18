@@ -3,16 +3,23 @@ package com.homenest.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.homenest.dto.ChangeDateRequest;
+import com.homenest.dto.DateChangeResponse;
 import com.homenest.exception.ApiException;
 import com.homenest.model.Booking;
+import com.homenest.model.BookingDateChange;
 import com.homenest.model.BookingStatus;
 import com.homenest.model.Room;
 import com.homenest.model.RoomType;
+import com.homenest.repository.BookingDateChangeRepository;
 import com.homenest.repository.BookingRepository;
 import com.homenest.repository.RoomRepository;
 import java.time.LocalDate;
@@ -31,16 +38,38 @@ class BookingServiceTest {
 
   private BookingRepository bookingRepository;
   private RoomRepository roomRepository;
+  private BookingDateChangeRepository dateChangeRepository;
   private BookingService service;
   private List<Booking> bookings;
+  private List<BookingDateChange> savedChanges;
 
   @BeforeEach
   void setUp() {
     bookingRepository = mock(BookingRepository.class);
     roomRepository = mock(RoomRepository.class);
-    service = new BookingService(bookingRepository, roomRepository, TODAY);
+    dateChangeRepository = mock(BookingDateChangeRepository.class);
+    service = new BookingService(bookingRepository, roomRepository, dateChangeRepository, TODAY);
     bookings = sampleBookings();
+    savedChanges = new ArrayList<>();
     when(bookingRepository.findAllByOrderByIdAsc()).thenReturn(bookings);
+    // in-memory versions of the repository queries the service relies on
+    when(bookingRepository.findByRoomIdAndStatusIn(anyLong(), anyList())).thenAnswer(inv -> {
+      Long roomId = inv.getArgument(0);
+      List<BookingStatus> statuses = inv.getArgument(1);
+      return bookings.stream()
+          .filter(b -> b.getRoom().getId().equals(roomId) && statuses.contains(b.getStatus()))
+          .toList();
+    });
+    when(dateChangeRepository.save(any(BookingDateChange.class))).thenAnswer(inv -> {
+      BookingDateChange c = inv.getArgument(0);
+      c.setId((long) savedChanges.size() + 1);
+      savedChanges.add(c);
+      return c;
+    });
+    when(dateChangeRepository.findByBookingIdOrderByIdAsc(anyLong())).thenAnswer(inv -> {
+      Long bookingId = inv.getArgument(0);
+      return savedChanges.stream().filter(c -> c.getBooking().getId().equals(bookingId)).toList();
+    });
     when(bookingRepository.save(any(Booking.class))).thenAnswer(inv -> inv.getArgument(0));
     for (Booking b : bookings) {
       when(bookingRepository.findById(b.getId())).thenReturn(Optional.of(b));
@@ -307,5 +336,217 @@ class BookingServiceTest {
     // cancelled booking whose dates are also out of range: status error wins
     ApiException ex = assertThrows(ApiException.class, () -> service.checkIn(21L));
     assertEquals("Only BOOKED bookings can be checked in", ex.getMessage());
+  }
+
+  // ---------- AC-CD: change check-in date (4.2) ----------
+
+  private BookingService.DateChangeResult change(long id, String newDate) {
+    ChangeDateRequest req = new ChangeDateRequest();
+    req.setNewCheckInDate(newDate);
+    return service.changeCheckInDate(id, req);
+  }
+
+  private Booking find(long id) {
+    return bookings.stream().filter(b -> b.getId() == id).findFirst().orElseThrow();
+  }
+
+  /** Adds a BOOKED booking to the in-memory data (used for notice-day boundaries). */
+  private Booking addBooking(long id, int roomIndexFromBooking, String in, String out) {
+    Booking b = booking(id, find(roomIndexFromBooking).getRoom(), in, out, BookingStatus.BOOKED);
+    bookings.add(b);
+    when(bookingRepository.findById(id)).thenReturn(Optional.of(b));
+    return b;
+  }
+
+  private void assertNoChangeSaved() {
+    verify(bookingRepository, never()).save(any());
+    verify(dateChangeRepository, never()).save(any());
+  }
+
+  @Test
+  void cd01_notice9DaysFree_andCd25HistoryFields_andCd28Unchanged() {
+    Booking b = find(5);
+    Room room = b.getRoom();
+    BookingService.DateChangeResult r = change(5, "2026-12-30");
+    assertEquals(0, r.fee());
+    assertEquals(LocalDate.parse("2026-12-30"), b.getCheckInDate());
+    assertEquals(LocalDate.parse("2027-01-01"), b.getCheckOutDate());
+    assertEquals(1, b.getChangeCount());
+    assertEquals(0, b.getChangeFee());
+    assertEquals(1000000, b.getRoomCharge());
+    assertEquals(500000, b.getNightlyRate());
+    assertEquals(room, b.getRoom());
+    assertEquals(1, r.history().size());
+    DateChangeResponse h = r.history().get(0);
+    assertEquals(5L, h.bookingId());
+    assertEquals(LocalDate.parse("2026-12-27"), h.oldCheckInDate());
+    assertEquals(LocalDate.parse("2026-12-30"), h.newCheckInDate());
+    assertEquals(9, h.noticeDays());
+    assertEquals(0, h.fee());
+    assertEquals(LocalDate.parse(TODAY), h.changedDate());
+  }
+
+  @Test
+  void cd02_notice6Days10Percent() {
+    BookingService.DateChangeResult r = change(8, "2026-12-27");
+    assertEquals(180000, r.fee());
+    assertEquals(LocalDate.parse("2026-12-29"), find(8).getCheckOutDate());
+    assertEquals(180000, find(8).getChangeFee());
+  }
+
+  @Test
+  void cd03_notice4Days10Percent() {
+    assertEquals(165000, change(6, "2026-12-26").fee());
+    assertEquals(LocalDate.parse("2026-12-29"), find(6).getCheckOutDate());
+  }
+
+  @Test
+  void cd04_notice2Days25Percent() {
+    assertEquals(375000, change(12, "2026-12-23").fee());
+    assertEquals(LocalDate.parse("2026-12-26"), find(12).getCheckOutDate());
+  }
+
+  @Test
+  void cd05_notice0Days25Percent() {
+    assertEquals(200000, change(1, "2026-12-20").fee());
+    assertEquals(LocalDate.parse("2026-12-22"), find(1).getCheckOutDate());
+  }
+
+  @Test
+  void cd06_boundary7DaysFree() {
+    addBooking(60, 1, "2026-12-25", "2026-12-26");
+    assertEquals(0, change(60, "2026-12-26").fee());
+  }
+
+  @Test
+  void cd07_boundary3Days10Percent() {
+    addBooking(61, 1, "2026-12-21", "2026-12-22");
+    assertEquals(40000, change(61, "2026-12-23").fee());
+  }
+
+  @Test
+  void cd08_ownOldStayDoesNotBlock() {
+    assertEquals(225000, change(2, "2026-12-20").fee());
+    assertEquals(LocalDate.parse("2026-12-22"), find(2).getCheckOutDate());
+  }
+
+  @Test
+  void cd09_conflictWithOtherBooking() {
+    ApiException ex = assertThrows(ApiException.class, () -> change(7, "2026-12-23"));
+    assertEquals(HttpStatus.CONFLICT, ex.getStatus());
+    assertEquals(LocalDate.parse("2026-12-20"), find(7).getCheckInDate());
+    assertEquals(0, find(7).getChangeCount());
+    assertNoChangeSaved();
+  }
+
+  @Test
+  void cd10_halfOpenBoundaryNoConflict() {
+    assertEquals(450000, change(7, "2026-12-22").fee());
+  }
+
+  @Test
+  void cd11_cancelledBookingDoesNotBlock() {
+    assertEquals(200000, change(1, "2026-12-22").fee());
+  }
+
+  @Test
+  void cd12_twoChangesAlready() {
+    assertApiError(HttpStatus.CONFLICT, () -> change(9, "2026-12-26"));
+    assertNoChangeSaved();
+  }
+
+  @Test
+  void cd13_twoChangesThenThirdRejected() {
+    assertEquals(180000, change(8, "2026-12-27").fee());
+    BookingService.DateChangeResult second = change(8, "2026-12-31");
+    assertEquals(0, second.fee());
+    assertEquals(2, find(8).getChangeCount());
+    assertEquals(180000, find(8).getChangeFee());
+    assertEquals(2, second.history().size());
+    assertEquals(LocalDate.parse("2026-12-24"), second.history().get(0).oldCheckInDate());
+    assertEquals(6, second.history().get(0).noticeDays());
+    assertEquals(LocalDate.parse("2026-12-27"), second.history().get(1).oldCheckInDate());
+    assertEquals(9, second.history().get(1).noticeDays());
+    ApiException ex = assertThrows(ApiException.class, () -> change(8, "2027-01-05"));
+    assertEquals(HttpStatus.CONFLICT, ex.getStatus());
+    verify(dateChangeRepository, times(2)).save(any());
+  }
+
+  @ParameterizedTest(name = "cd14/15 newCheckInDate=''{0}'' -> 400")
+  @ValueSource(strings = {"2026/12/30", "2026-02-30", ""})
+  void cd14_cd15_invalidDate(String raw) {
+    assertApiError(HttpStatus.BAD_REQUEST, () -> change(5, raw));
+    assertNoChangeSaved();
+  }
+
+  @Test
+  void cd16_missingDateOrBody() {
+    assertApiError(HttpStatus.BAD_REQUEST, () -> change(5, null));
+    assertApiError(HttpStatus.BAD_REQUEST, () -> service.changeCheckInDate(5L, null));
+  }
+
+  @Test
+  void cd17_pastDate() {
+    ApiException ex = assertThrows(ApiException.class, () -> change(5, "2026-12-17"));
+    assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
+    assertEquals("newCheckInDate cannot be in the past", ex.getMessage());
+  }
+
+  @Test
+  void cd18_sameAsCurrentDate() {
+    assertApiError(HttpStatus.BAD_REQUEST, () -> change(5, "2026-12-27"));
+  }
+
+  @Test
+  void cd19_checkInDatePassed() {
+    assertApiError(HttpStatus.CONFLICT, () -> change(14, "2026-12-28"));
+  }
+
+  @Test
+  void cd20_checkedIn() {
+    assertApiError(HttpStatus.CONFLICT, () -> change(3, "2026-12-28"));
+  }
+
+  @Test
+  void cd21_cancelled() {
+    assertApiError(HttpStatus.CONFLICT, () -> change(11, "2026-12-28"));
+  }
+
+  @Test
+  void cd22_notFound() {
+    assertApiError(HttpStatus.NOT_FOUND, () -> change(9999, "2026-12-28"));
+  }
+
+  @Test
+  void cd23_inputValidatedBeforeStatus() {
+    assertApiError(HttpStatus.BAD_REQUEST, () -> change(3, "2026-02-30"));
+  }
+
+  @Test
+  void cd24_historyEmptyAndNotFound() {
+    assertEquals(List.of(), service.getDateChanges(5L));
+    assertApiError(HttpStatus.NOT_FOUND, () -> service.getDateChanges(9999L));
+  }
+
+  @Test
+  void cd27_roundingHalfUp() {
+    assertEquals(123457, BookingService.changeFee(1234565, 5));
+    assertEquals(308641, BookingService.changeFee(1234565, 1));
+  }
+
+  @Test
+  void changeFeeTierBoundaries() {
+    assertEquals(0, BookingService.changeFee(1000000, 7));
+    assertEquals(100000, BookingService.changeFee(1000000, 6));
+    assertEquals(100000, BookingService.changeFee(1000000, 3));
+    assertEquals(250000, BookingService.changeFee(1000000, 2));
+    assertEquals(250000, BookingService.changeFee(1000000, 0));
+  }
+
+  @Test
+  void db02_oneHistoryRowPerSuccessfulChange() {
+    change(5, "2026-12-30");
+    verify(dateChangeRepository, times(1)).save(any());
+    verify(bookingRepository, times(1)).save(find(5));
   }
 }
