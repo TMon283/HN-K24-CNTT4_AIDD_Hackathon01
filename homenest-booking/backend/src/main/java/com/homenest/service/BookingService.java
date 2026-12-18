@@ -16,7 +16,9 @@ import com.homenest.repository.RoomRepository;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -273,6 +275,35 @@ public class BookingService {
     }
     booking.setRoom(target);
     return bookingRepository.save(booking);
+  }
+
+  /** Daily report for night D: occupancy over non-cancelled stays, revenue, cancellation fees booked on D. */
+  @Transactional(readOnly = true)
+  public Map<String, Object> dailyReport(String rawDate) {
+    LocalDate date = parseStrictDate(rawDate, "date");
+    List<Booking> all = bookingRepository.findAllByOrderByIdAsc();
+    List<Booking> occupied = all.stream()
+        .filter(b -> b.getStatus() != BookingStatus.CANCELLED)
+        .filter(b -> !b.getCheckInDate().isAfter(date) && b.getCheckOutDate().isAfter(date))
+        .toList();
+    long occupiedRooms = occupied.stream().map(b -> b.getRoom().getId()).distinct().count();
+    long totalRooms = roomRepository.count();
+    // percentage rounded half-up with integer arithmetic
+    long occupancyRate = totalRooms == 0 ? 0 : (occupiedRooms * 200 + totalRooms) / (2 * totalRooms);
+    long roomRevenue = occupied.stream().mapToLong(Booking::getNightlyRate).sum();
+    long cancellationFees = all.stream()
+        .filter(b -> b.getStatus() == BookingStatus.CANCELLED && date.equals(b.getCancelledDate()))
+        .mapToLong(Booking::getCancelFee)
+        .sum();
+
+    Map<String, Object> report = new LinkedHashMap<>();
+    report.put("date", date.toString());
+    report.put("totalRooms", totalRooms);
+    report.put("occupiedRooms", occupiedRooms);
+    report.put("occupancyRate", occupancyRate);
+    report.put("roomRevenue", roomRevenue);
+    report.put("cancellationFees", cancellationFees);
+    return report;
   }
 
   @Transactional(readOnly = true)

@@ -29,6 +29,7 @@ import com.homenest.repository.RoomRepository;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -146,7 +147,16 @@ class BookingServiceTest {
         booking(21, r7, "2026-12-28", "2026-12-30", C)));
     list.get(8).setChangeCount(2);
     list.get(8).setChangeFee(90000);
+    cancelled(list.get(10), 400000, 400000, "2026-12-16");
+    cancelled(list.get(18), 850000, 1700000, "2026-12-10");
+    cancelled(list.get(20), 0, 1800000, "2026-12-16");
     return list;
+  }
+
+  private static void cancelled(Booking b, int cancelFee, int refund, String cancelledDate) {
+    b.setCancelFee(cancelFee);
+    b.setRefundAmount(refund);
+    b.setCancelledDate(LocalDate.parse(cancelledDate));
   }
 
   private List<Long> ids(String status, String date, String minNights) {
@@ -835,5 +845,75 @@ class BookingServiceTest {
     service.cancel(5L);
     ApiException ex = assertThrows(ApiException.class, () -> changeRoomJson(5, "4"));
     assertEquals(HttpStatus.CONFLICT, ex.getStatus());
+  }
+
+  // ---------- AC-RP: daily report (4.3) ----------
+
+  private Map<String, Object> report(String date) {
+    when(roomRepository.count()).thenReturn(8L);
+    return service.dailyReport(date);
+  }
+
+  private static void assertReport(Map<String, Object> r, long occupied, long rate, long revenue, long fees) {
+    assertEquals(8L, r.get("totalRooms"));
+    assertEquals(occupied, r.get("occupiedRooms"));
+    assertEquals(rate, r.get("occupancyRate"));
+    assertEquals(revenue, r.get("roomRevenue"));
+    assertEquals(fees, r.get("cancellationFees"));
+  }
+
+  @Test
+  void rp01_today() {
+    Map<String, Object> r = report("2026-12-18");
+    assertEquals("2026-12-18", r.get("date"));
+    assertEquals(List.of("date", "totalRooms", "occupiedRooms", "occupancyRate", "roomRevenue", "cancellationFees"),
+        List.copyOf(r.keySet()));
+    assertReport(r, 3, 38, 2200000, 0);
+  }
+
+  @Test
+  void rp02_includesCheckedOutExcludesCancelled() {
+    assertReport(report("2026-12-16"), 3, 38, 2200000, 400000);
+  }
+
+  @Test
+  void rp03_roundHalfUp() {
+    assertReport(report("2026-12-10"), 1, 13, 800000, 850000);
+  }
+
+  @Test
+  void rp04_noData() {
+    assertReport(report("2027-01-15"), 0, 0, 0, 0);
+  }
+
+  @Test
+  void rp05_distinctRooms() {
+    // second non-cancelled stay in Room 101 on the same night: room counted once, revenue counted per booking
+    Booking extra = booking(70, find(1).getRoom(), "2026-12-18", "2026-12-19", BookingStatus.CHECKED_OUT);
+    bookings.add(extra);
+    assertReport(report("2026-12-18"), 3, 38, 2600000, 0);
+  }
+
+  @ParameterizedTest(name = "rp06-09 date=''{0}'' -> 400")
+  @ValueSource(strings = {"", "2026-13-01", "18/12/2026"})
+  void rp07_rp08_rp09_invalidDate(String raw) {
+    assertApiError(HttpStatus.BAD_REQUEST, () -> report(raw));
+  }
+
+  @Test
+  void rp06_missingDate() {
+    assertApiError(HttpStatus.BAD_REQUEST, () -> report(null));
+  }
+
+  @Test
+  void rp10_cancellationTodayIsCounted() {
+    service.cancel(6L);
+    assertReport(report(TODAY), 3, 38, 2200000, 550000);
+  }
+
+  @Test
+  void zeroRoomsGivesZeroRate() {
+    when(roomRepository.count()).thenReturn(0L);
+    assertEquals(0L, service.dailyReport("2026-12-18").get("occupancyRate"));
   }
 }
