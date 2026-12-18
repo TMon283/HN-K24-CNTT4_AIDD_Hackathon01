@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
-import { checkInBooking, createBooking, fetchBookings, fetchHealth, fetchRooms } from "./api/bookingsApi";
+import {
+  changeBookingDate,
+  checkInBooking,
+  createBooking,
+  fetchBookings,
+  fetchDateChanges,
+  fetchHealth,
+  fetchRooms,
+} from "./api/bookingsApi";
 
 const INITIAL_FORM = {
   roomId: "1",
@@ -30,6 +38,10 @@ export default function App() {
   const [filters, setFilters] = useState({ status: "", date: "", minNights: "" });
   const [banner, setBanner] = useState(null);
   const [busyId, setBusyId] = useState(null);
+  // panel below the table: { type: "date" | "history", booking }
+  const [panel, setPanel] = useState(null);
+  const [newCheckInDate, setNewCheckInDate] = useState("");
+  const [history, setHistory] = useState([]);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -68,6 +80,41 @@ export default function App() {
       await refreshList();
     } catch (err) {
       setBanner({ type: "err", text: `Nhận phòng thất bại: ${err.message}` });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function openChangeDate(booking) {
+    setNewCheckInDate(booking.checkInDate);
+    setPanel({ type: "date", booking });
+  }
+
+  async function openHistory(booking) {
+    setBusyId(booking.id);
+    try {
+      const data = await fetchDateChanges(booking.id);
+      setHistory(data.history);
+      setPanel({ type: "history", booking });
+    } catch (err) {
+      setBanner({ type: "err", text: `Không thể xem lịch sử: ${err.message}` });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleChangeDate(event) {
+    event.preventDefault();
+    const booking = panel.booking;
+    setBusyId(booking.id);
+    try {
+      const data = await changeBookingDate(booking.id, newCheckInDate);
+      setBanner({ type: "ok", text: `Đã đổi ngày đơn #${booking.id}. Phí đổi: ${money(data.fee)}` });
+      setHistory(data.history);
+      setPanel({ type: "history", booking: data.booking });
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: `Đổi ngày thất bại: ${err.message}` });
     } finally {
       setBusyId(null);
     }
@@ -152,16 +199,77 @@ export default function App() {
                 <td>{STATUS_LABELS[booking.status] || booking.status}</td>
                 <td>
                   {booking.status === "BOOKED" && (
-                    <button type="button" disabled={busyId === booking.id} onClick={() => handleCheckIn(booking)}>
-                      {busyId === booking.id ? "Đang xử lý..." : "Nhận phòng"}
-                    </button>
+                    <>
+                      <button type="button" disabled={busyId === booking.id} onClick={() => handleCheckIn(booking)}>
+                        {busyId === booking.id ? "Đang xử lý..." : "Nhận phòng"}
+                      </button>
+                      <button type="button" className="secondary" disabled={busyId === booking.id} onClick={() => openChangeDate(booking)}>
+                        Đổi ngày
+                      </button>
+                    </>
                   )}
+                  <button type="button" className="secondary" disabled={busyId === booking.id} onClick={() => openHistory(booking)}>
+                    Lịch sử
+                  </button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      {panel?.type === "date" && (
+        <div className="card">
+          <h3>Đổi ngày nhận phòng – đơn #{panel.booking.id} ({panel.booking.room?.name})</h3>
+          <p>
+            Hiện tại: {panel.booking.checkInDate} → {panel.booking.checkOutDate} · Đã đổi {panel.booking.changeCount} lần
+          </p>
+          <form onSubmit={handleChangeDate}>
+            <label>
+              Ngày nhận phòng mới{" "}
+              <input type="date" value={newCheckInDate} onChange={(e) => setNewCheckInDate(e.target.value)} />
+            </label>{" "}
+            <button type="submit" disabled={busyId === panel.booking.id}>
+              {busyId === panel.booking.id ? "Đang xử lý..." : "Xác nhận"}
+            </button>{" "}
+            <button type="button" className="secondary" onClick={() => setPanel(null)}>
+              Đóng
+            </button>
+          </form>
+        </div>
+      )}
+
+      {panel?.type === "history" && (
+        <div className="card">
+          <h3>Lịch sử đổi ngày – đơn #{panel.booking.id}</h3>
+          {history.length === 0 ? (
+            <p>Chưa có lần đổi ngày nào</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Lần</th><th>Ngày cũ</th><th>Ngày mới</th><th>Báo trước (ngày)</th><th>Phí</th><th>Ngày thực hiện</th>
+                </tr>
+              </thead>
+              <tbody>
+                {history.map((item, index) => (
+                  <tr key={item.id}>
+                    <td>{index + 1}</td>
+                    <td>{item.oldCheckInDate}</td>
+                    <td>{item.newCheckInDate}</td>
+                    <td>{item.noticeDays}</td>
+                    <td>{money(item.fee)}</td>
+                    <td>{item.changedDate}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <button type="button" className="secondary" onClick={() => setPanel(null)}>
+            Đóng
+          </button>
+        </div>
+      )}
     </div>
   );
 }
