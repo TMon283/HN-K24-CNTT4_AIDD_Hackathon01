@@ -14,12 +14,17 @@ export async function fetchRooms() {
   return parseResponse(await fetch("/api/rooms"));
 }
 
-export async function fetchBookings({ status = "", date = "" } = {}) {
+export async function fetchBookings({ status = "", date = "", minNights = "" } = {}) {
   const params = new URLSearchParams();
   if (status) params.set("status", status);
   if (date) params.set("date", date);
+  if (minNights !== "") params.set("minNights", minNights);
   const query = params.toString();
   return parseResponse(await fetch(`/api/bookings${query ? `?${query}` : ""}`));
+}
+
+export async function checkInBooking(id) {
+  return parseResponse(await fetch(`/api/bookings/${id}/check-in`, { method: "POST" }));
 }
 
 export async function createBooking(payload) {
