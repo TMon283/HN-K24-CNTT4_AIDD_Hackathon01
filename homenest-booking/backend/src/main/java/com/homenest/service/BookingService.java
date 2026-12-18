@@ -14,6 +14,7 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class BookingService {
@@ -57,7 +58,7 @@ public class BookingService {
     return roomRepository.findAllByOrderByIdAsc();
   }
 
-  public List<Booking> listBookings(String statusFilter, String dateFilter) {
+  public List<Booking> listBookings(String statusFilter, String dateFilter, String minNightsFilter) {
     BookingStatus status = null;
     if (statusFilter != null && !statusFilter.isEmpty()) {
       try {
@@ -70,6 +71,7 @@ public class BookingService {
     if (dateFilter != null && !dateFilter.isEmpty()) {
       date = parseStrictDate(dateFilter, "date");
     }
+    Integer minNights = parseMinNights(minNightsFilter);
 
     List<Booking> bookings = bookingRepository.findAllByOrderByIdAsc();
     if (status != null) {
@@ -79,10 +81,59 @@ public class BookingService {
     if (date != null) {
       final LocalDate targetDate = date;
       bookings = bookings.stream()
-          .filter(b -> b.getCheckInDate().isBefore(targetDate) && b.getCheckOutDate().isAfter(targetDate))
+          .filter(b -> !b.getCheckInDate().isAfter(targetDate) && b.getCheckOutDate().isAfter(targetDate))
+          .toList();
+    }
+    if (minNights != null) {
+      final int min = minNights;
+      bookings = bookings.stream()
+          .filter(b -> ChronoUnit.DAYS.between(b.getCheckInDate(), b.getCheckOutDate()) >= min)
           .toList();
     }
     return bookings;
+  }
+
+  /** Absent means no filter; when present it must be digits only with a value in [1, Integer.MAX_VALUE]. */
+  private Integer parseMinNights(String raw) {
+    if (raw == null) {
+      return null;
+    }
+    if (!raw.matches("^[0-9]+$")) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "minNights must be an integer >= 1");
+    }
+    long value;
+    try {
+      value = Long.parseLong(raw);
+    } catch (NumberFormatException ex) {
+      // digits only, so this can only be a value beyond Long.MAX_VALUE
+      throw new ApiException(HttpStatus.BAD_REQUEST, "minNights must be an integer >= 1");
+    }
+    if (value < 1 || value > Integer.MAX_VALUE) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "minNights must be an integer >= 1");
+    }
+    return (int) value;
+  }
+
+  public Booking findBookingOrThrow(Long id) {
+    return bookingRepository.findById(id)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Booking not found"));
+  }
+
+  @Transactional
+  public Booking checkIn(Long id) {
+    Booking booking = findBookingOrThrow(id);
+    if (booking.getStatus() != BookingStatus.BOOKED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BOOKED bookings can be checked in");
+    }
+    LocalDate today = getToday();
+    if (today.isBefore(booking.getCheckInDate())) {
+      throw new ApiException(HttpStatus.CONFLICT, "Check-in date has not arrived yet");
+    }
+    if (!today.isBefore(booking.getCheckOutDate())) {
+      throw new ApiException(HttpStatus.CONFLICT, "Check-out date has passed");
+    }
+    booking.setStatus(BookingStatus.CHECKED_IN);
+    return bookingRepository.save(booking);
   }
 
   private boolean hasConflict(Long roomId, LocalDate checkIn, LocalDate checkOut) {
