@@ -1,6 +1,6 @@
 # Specification – HomeNest Booking (AIDD Hackathon 01 – Đề 10)
 
-- **Phiên bản:** 1.0 (bản nháp chờ người dùng review)
+- **Phiên bản:** 1.0 (Đã review)
 - **Ngày lập:** 2026-12-18
 - **Phạm vi:** yêu cầu nghiệp vụ 4.1, 4.2, 4.3 (Backend Spring Boot, MySQL, React)
 - **Nguồn:** `homenest-booking/AGENTS.md` (quy ước gắn trực tiếp với ứng dụng); yêu cầu Chặng 4 do người dùng cung cấp; mã nguồn hiện tại (`backend/`, `frontend/`, `database/init.sql`); Bản ghi quyết định nghiệp vụ đổi phòng QĐ1–QĐ7 (Brainstorm, đã được người dùng xác nhận).

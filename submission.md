@@ -16,7 +16,7 @@ Ghi đường dẫn các tệp quy ước dự án, đặc tả và kế hoạch
 ```text
 - Quy ước dự án cho agent: homenest-booking/AGENTS.md
 - Specification: homenest-booking/docs/specs/homenest-booking.md
-- Implementation Plan: (chưa lập – sẽ bổ sung ở chặng tiếp theo)
+- Implementation Plan: homenest-booking/docs/plans/implementation-plan.md
 
 Quyết định đổi phòng sang phòng khác cùng hạng (mục 4.3):
 - homenest-booking/docs/specs/homenest-booking.md
@@ -106,4 +106,6 @@ Ghi theo trình tự thời gian (giờ Việt Nam, ngày 2026-12-18). Agent kh�
 | 13:16 | Chặng 4 – Specification | Agent viết Specification cho 4.1, 4.2, 4.3: business rules, API contract, Database (bảng `booking_date_changes`), Frontend, Acceptance Criteria, Test Scenarios (bộ chạy L1 từ dữ liệu mẫu không cần reset), Traceability Matrix, rủi ro/giả định. Ghi nhận sai lệch code hiện tại: lọc ngày bỏ sót đơn nhận phòng đúng ngày D; path id sai kiểu chưa trả `{"error"}`; Backend chưa có test. | `homenest-booking/docs/specs/homenest-booking.md` (mới) | 134 AC. Không lập Plan, không code. |
 | 13:31 | Review Specification | Đóng D-01: không sửa `init.sql`, bảng lịch sử do `spring.jpa.hibernate.ddl-auto=update` tạo. Thêm AC-CR25–CR28 (`3.0`, vượt `Long` → 400; `0`, `-1` → 404). Tách sequence A/B/C bắt đầu từ dữ liệu mẫu. Bổ sung Traceability còn thiếu. Thêm mục 14 – Assignment Deliverables & Submission Checklist. | `homenest-booking/docs/specs/homenest-booking.md` | 138 AC. Script đối chiếu: 138/138 AC có trong Traceability Matrix; kết quả lọc, báo cáo, phí đổi ngày, phí hủy tính lại từ `init.sql` khớp Specification. Chưa chạy Backend/Frontend/MySQL. |
 | 13:38 | Chốt vị trí tài liệu | Người làm bài quyết định giữ `AGENTS.md` trong `homenest-booking/` vì quy ước gắn trực tiếp với ứng dụng; cập nhật đường dẫn tham chiếu trong Specification. Ghi nhật ký vào `submission.md` (mục 1 và mục 7). | `homenest-booking/docs/specs/homenest-booking.md`, `submission.md` | Nội dung `AGENTS.md` không đổi. Chuẩn bị commit trước khi lập Implementation Plan. |
-
+| 13:40 | Commit tài liệu | Người làm bài commit `507232c` (AGENTS.md, Specification, nhật ký). | — | Agent xác nhận `git log`, cây làm việc sạch. |
+| 13:45 | Implementation Plan | Agent lập Plan 12 Task (T0 baseline, T1–T8 theo 4.1/4.2/4.3 Backend–Frontend, T9 phản biện `sample-agent.diff`, T10 chạy L1 lấy bằng chứng, T11 Final QA). Mỗi Task có file được phép sửa, thay đổi chính, test tự động, Run/Expected, phần không kiểm live để giữ dữ liệu S0. Ma trận Task ↔ AC phủ đủ 138 AC. | `homenest-booking/docs/plans/implementation-plan.md` (mới), `submission.md` | Script đối chiếu: 138/138 AC có Task chủ quản, không trùng. Không code, không chạy Backend/MySQL. Chờ người làm bài review. |
+| 13:48 | Review Implementation Plan | Người làm bài chốt P-01 (chỉ danh sách lệnh `curl.exe`, không script), P-02 (UI thành công sau L1), P-03 (agent bắt buộc thử Gradle). Agent cập nhật Plan lên 1.1: xác minh Specification tại `507232c` đủ 138 AC (CR01–CR28); quy tắc `submission.md` T0–T8 chỉ sửa mục 7; 11 commit tiến độ (T0 không commit); thứ tự UI-1…UI-5 sau L1 có precondition; T9 đọc nguyên bản diff, chọn đúng 3 lỗi độc lập. | `homenest-booking/docs/plans/implementation-plan.md` | Script: 138/138 AC có Task chủ quản. Không code, không chạy `init.sql`. |
