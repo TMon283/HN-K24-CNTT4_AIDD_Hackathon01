@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.homenest.dto.ChangeDateRequest;
+import com.homenest.dto.CreateBookingRequest;
 import com.homenest.dto.DateChangeResponse;
 import com.homenest.exception.ApiException;
 import com.homenest.model.Booking;
@@ -548,5 +549,141 @@ class BookingServiceTest {
     change(5, "2026-12-30");
     verify(dateChangeRepository, times(1)).save(any());
     verify(bookingRepository, times(1)).save(find(5));
+  }
+
+  // ---------- AC-CX: cancel (4.3) ----------
+
+  private void assertCancelled(long id, int fee, int refund) {
+    Booking b = service.cancel(id);
+    assertEquals(BookingStatus.CANCELLED, b.getStatus());
+    assertEquals(fee, b.getCancelFee());
+    assertEquals(refund, b.getRefundAmount());
+    assertEquals(LocalDate.parse(TODAY), b.getCancelledDate());
+  }
+
+  @Test
+  void cx01_notice9DaysNoPenalty() {
+    assertCancelled(20, 0, 2400000);
+  }
+
+  @Test
+  void cx02_notice4DaysOneNight() {
+    assertCancelled(6, 550000, 1100000);
+  }
+
+  @Test
+  void cx03_notice2DaysTwoNights() {
+    assertCancelled(12, 1000000, 500000);
+  }
+
+  @Test
+  void cx04_oneNightStayPenaltyCappedAtOneNight() {
+    assertCancelled(13, 850000, 0);
+  }
+
+  @Test
+  void cx05_cancelOnCheckInDay() {
+    assertCancelled(1, 800000, 0);
+  }
+
+  @Test
+  void cx06_changeFeeNotRefunded() {
+    assertCancelled(9, 450000, 450000);
+    assertEquals(90000, find(9).getChangeFee());
+  }
+
+  @Test
+  void cx07_boundary7Days() {
+    addBooking(62, 2, "2026-12-25", "2026-12-27");
+    assertCancelled(62, 0, 900000);
+  }
+
+  @Test
+  void cx08_boundary3Days() {
+    addBooking(63, 5, "2026-12-21", "2026-12-23");
+    assertCancelled(63, 500000, 500000);
+  }
+
+  @Test
+  void cx09_boundary2Days() {
+    assertCancelled(7, 1800000, 0);
+  }
+
+  @Test
+  void penaltyNightsTiers() {
+    assertEquals(0, BookingService.penaltyNights(7, 3));
+    assertEquals(1, BookingService.penaltyNights(6, 3));
+    assertEquals(1, BookingService.penaltyNights(3, 3));
+    assertEquals(2, BookingService.penaltyNights(2, 3));
+    assertEquals(2, BookingService.penaltyNights(0, 3));
+    assertEquals(1, BookingService.penaltyNights(0, 1));
+    assertEquals(0, BookingService.penaltyNights(10, 1));
+  }
+
+  @Test
+  void cx10_checkInDatePassed() {
+    assertApiError(HttpStatus.CONFLICT, () -> service.cancel(14L));
+    verify(bookingRepository, never()).save(any());
+  }
+
+  @Test
+  void cx11_checkedIn() {
+    assertApiError(HttpStatus.CONFLICT, () -> service.cancel(3L));
+  }
+
+  @Test
+  void cx12_alreadyCancelled() {
+    assertApiError(HttpStatus.CONFLICT, () -> service.cancel(11L));
+  }
+
+  @Test
+  void cx13_checkedOut() {
+    assertApiError(HttpStatus.CONFLICT, () -> service.cancel(10L));
+  }
+
+  @Test
+  void cx14_notFound() {
+    assertApiError(HttpStatus.NOT_FOUND, () -> service.cancel(9999L));
+  }
+
+  @Test
+  void cx15_cancelledCannotCheckIn() {
+    service.cancel(1L);
+    assertApiError(HttpStatus.CONFLICT, () -> service.checkIn(1L));
+  }
+
+  @Test
+  void cx16_cancelledCannotChangeDate() {
+    service.cancel(5L);
+    assertApiError(HttpStatus.CONFLICT, () -> change(5, "2026-12-30"));
+  }
+
+  @Test
+  void cx18_cancelledBookingFreesRoom() {
+    service.cancel(6L);
+    Room r4 = find(6).getRoom();
+    when(roomRepository.findById(r4.getId())).thenReturn(Optional.of(r4));
+    CreateBookingRequest req = new CreateBookingRequest();
+    req.setRoomId(r4.getId());
+    req.setGuestName("New guest");
+    req.setCheckInDate("2026-12-22");
+    req.setCheckOutDate("2026-12-25");
+    assertEquals(BookingStatus.BOOKED, service.createBooking(req).getStatus());
+  }
+
+  @Test
+  void db04_cancelChangesOnlyFourFields() {
+    Booking b = find(6);
+    Room room = b.getRoom();
+    LocalDate in = b.getCheckInDate();
+    LocalDate out = b.getCheckOutDate();
+    service.cancel(6L);
+    assertEquals(room, b.getRoom());
+    assertEquals(in, b.getCheckInDate());
+    assertEquals(out, b.getCheckOutDate());
+    assertEquals(550000, b.getNightlyRate());
+    assertEquals(1650000, b.getRoomCharge());
+    assertEquals(0, b.getChangeCount());
+    assertEquals(0, b.getChangeFee());
   }
 }

@@ -213,6 +213,33 @@ public class BookingService {
     return new DateChangeResult(saved, fee, historyOf(saved.getId()));
   }
 
+  /** Notice >= 7 days: 0 nights; 3-6 days: 1 night; 0-2 days: 2 nights; never more than the stay. */
+  static long penaltyNights(long noticeDays, long nights) {
+    long penalty = noticeDays >= 7 ? 0 : noticeDays >= 3 ? 1 : 2;
+    return Math.min(penalty, nights);
+  }
+
+  @Transactional
+  public Booking cancel(Long id) {
+    Booking booking = findBookingOrThrow(id);
+    if (booking.getStatus() != BookingStatus.BOOKED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BOOKED bookings can be cancelled");
+    }
+    LocalDate today = getToday();
+    if (booking.getCheckInDate().isBefore(today)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Check-in date has passed");
+    }
+    long nights = ChronoUnit.DAYS.between(booking.getCheckInDate(), booking.getCheckOutDate());
+    long noticeDays = ChronoUnit.DAYS.between(today, booking.getCheckInDate());
+    long cancelFee = penaltyNights(noticeDays, nights) * booking.getNightlyRate();
+    // changeFee already collected is not refunded, so it is left untouched
+    booking.setCancelFee((int) cancelFee);
+    booking.setRefundAmount((int) (booking.getRoomCharge() - cancelFee));
+    booking.setCancelledDate(today);
+    booking.setStatus(BookingStatus.CANCELLED);
+    return bookingRepository.save(booking);
+  }
+
   @Transactional(readOnly = true)
   public List<DateChangeResponse> getDateChanges(Long id) {
     findBookingOrThrow(id);

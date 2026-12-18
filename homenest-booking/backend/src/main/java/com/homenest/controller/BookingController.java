@@ -46,6 +46,11 @@ public class BookingController {
     return Map.of("booking", result.booking(), "fee", result.fee(), "history", result.history());
   }
 
+  @PostMapping("/{id}/cancel")
+  public Map<String, Booking> cancel(@PathVariable Long id) {
+    return Map.of("booking", bookingService.cancel(id));
+  }
+
   @GetMapping("/{id}/date-changes")
   public Map<String, List<DateChangeResponse>> getDateChanges(@PathVariable Long id) {
     return Map.of("history", bookingService.getDateChanges(id));
