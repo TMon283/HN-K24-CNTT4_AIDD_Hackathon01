@@ -11,7 +11,10 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homenest.dto.ChangeDateRequest;
+import com.homenest.dto.ChangeRoomRequest;
 import com.homenest.dto.CreateBookingRequest;
 import com.homenest.dto.DateChangeResponse;
 import com.homenest.exception.ApiException;
@@ -76,6 +79,9 @@ class BookingServiceTest {
       when(bookingRepository.findById(b.getId())).thenReturn(Optional.of(b));
     }
     when(bookingRepository.findById(9999L)).thenReturn(Optional.empty());
+    for (Booking b : bookings) {
+      when(roomRepository.findById(b.getRoom().getId())).thenReturn(Optional.of(b.getRoom()));
+    }
   }
 
   // ---------- helpers ----------
@@ -685,5 +691,149 @@ class BookingServiceTest {
     assertEquals(1650000, b.getRoomCharge());
     assertEquals(0, b.getChangeCount());
     assertEquals(0, b.getChangeFee());
+  }
+
+  // ---------- AC-CR: same-type room change (4.3, QD1-QD7) ----------
+
+  private static final ObjectMapper JSON = new ObjectMapper();
+
+  private Booking changeRoomJson(long id, String targetRoomIdJson) throws Exception {
+    ChangeRoomRequest req = new ChangeRoomRequest();
+    req.setTargetRoomId(targetRoomIdJson == null ? null : JSON.readTree(targetRoomIdJson));
+    return service.changeRoom(id, req);
+  }
+
+  private void assertRoomError(HttpStatus expected, String message, long id, String targetJson) {
+    ApiException ex = assertThrows(ApiException.class, () -> changeRoomJson(id, targetJson));
+    assertEquals(expected, ex.getStatus());
+    if (message != null) {
+      assertEquals(message, ex.getMessage());
+    }
+    verify(bookingRepository, never()).save(any());
+  }
+
+  @Test
+  void cr01_differentRoomType() {
+    assertRoomError(HttpStatus.CONFLICT, "Target room must be the same room type", 5, "5");
+    assertEquals(3L, find(5).getRoom().getId());
+  }
+
+  @Test
+  void cr02_booking1ToRoom103() throws Exception {
+    Booking b = changeRoomJson(1, "3");
+    assertEquals(3L, b.getRoom().getId());
+    assertEquals("Room 103", b.getRoom().getName());
+    assertEquals(LocalDate.parse("2026-12-18"), b.getCheckInDate());
+    assertEquals(LocalDate.parse("2026-12-20"), b.getCheckOutDate());
+    assertEquals(400000, b.getNightlyRate());
+    assertEquals(800000, b.getRoomCharge());
+    assertEquals(BookingStatus.BOOKED, b.getStatus());
+    assertEquals(0, b.getChangeCount());
+    assertEquals(0, b.getChangeFee());
+  }
+
+  @Test
+  void cr03_booking5ToRoom104() throws Exception {
+    assertEquals(4L, changeRoomJson(5, "4").getRoom().getId());
+  }
+
+  @Test
+  void cr04_checkedIn() {
+    assertRoomError(HttpStatus.CONFLICT, "Only BOOKED bookings can change room", 3, "6");
+  }
+
+  @Test
+  void cr05_checkInDatePassed() {
+    assertRoomError(HttpStatus.CONFLICT, "Check-in date has passed", 14, "7");
+  }
+
+  @Test
+  void cr06_cheaperRoomKeepsPrice() throws Exception {
+    Booking b = changeRoomJson(5, "1");
+    assertEquals(1L, b.getRoom().getId());
+    assertEquals(500000, b.getNightlyRate());
+    assertEquals(1000000, b.getRoomCharge());
+  }
+
+  @Test
+  void cr07_pricierRoomKeepsPrice() throws Exception {
+    Booking b = changeRoomJson(5, "4");
+    assertEquals(500000, b.getNightlyRate());
+    assertEquals(1000000, b.getRoomCharge());
+  }
+
+  @Test
+  void cr08_cr09_roomChangeDoesNotCountAsDateChange() throws Exception {
+    Booking b = changeRoomJson(9, "1");
+    assertEquals(1L, b.getRoom().getId());
+    assertEquals(2, b.getChangeCount());
+    assertEquals(90000, b.getChangeFee());
+    assertApiError(HttpStatus.CONFLICT, () -> change(9, "2026-12-26"));
+  }
+
+  @Test
+  void cr10_targetRoomTaken() {
+    assertRoomError(HttpStatus.CONFLICT, "Target room is already booked for these nights", 6, "2");
+    assertEquals(4L, find(6).getRoom().getId());
+  }
+
+  @Test
+  void cr11_halfOpenBoundary() throws Exception {
+    assertEquals(1L, changeRoomJson(12, "1").getRoom().getId());
+  }
+
+  @Test
+  void cr12_cancelledBookingDoesNotBlock() throws Exception {
+    assertEquals(1L, changeRoomJson(6, "1").getRoom().getId());
+  }
+
+  @Test
+  void cr13_sameRoom() {
+    assertRoomError(HttpStatus.CONFLICT, "Target room must be different from current room", 5, "3");
+  }
+
+  @Test
+  void cr14_cr15_missingOrNull() {
+    assertRoomError(HttpStatus.BAD_REQUEST, "targetRoomId is required", 5, null);
+    assertRoomError(HttpStatus.BAD_REQUEST, "targetRoomId is required", 5, "null");
+    assertApiError(HttpStatus.BAD_REQUEST, () -> service.changeRoom(5L, null));
+  }
+
+  @ParameterizedTest(name = "cr16/17/18/25/26 targetRoomId={0} -> 400")
+  @ValueSource(strings = {"\"abc\"", "\"3\"", "3.5", "3.0", "9223372036854775808", "true", "[3]"})
+  void cr16_cr17_cr18_cr25_cr26_notJsonInteger(String json) {
+    assertRoomError(HttpStatus.BAD_REQUEST, "targetRoomId must be an integer", 5, json);
+  }
+
+  @Test
+  void cr20_bookingNotFound() {
+    assertRoomError(HttpStatus.NOT_FOUND, "Booking not found", 9999, "1");
+  }
+
+  @Test
+  void cr21_statusCheckedBeforeTargetRoom() {
+    assertRoomError(HttpStatus.CONFLICT, "Only BOOKED bookings can change room", 11, "9999");
+  }
+
+  @ParameterizedTest(name = "cr22/27/28 targetRoomId={0} -> 404")
+  @ValueSource(strings = {"9999", "0", "-1"})
+  void cr22_cr27_cr28_roomNotFound(String json) {
+    assertRoomError(HttpStatus.NOT_FOUND, "Room not found", 5, json);
+  }
+
+  @Test
+  void cr24_db05_onlyRoomChangesAndNoHistory() throws Exception {
+    changeRoomJson(5, "1");
+    verify(bookingRepository, times(1)).save(find(5));
+    verify(dateChangeRepository, never()).save(any());
+    assertEquals(LocalDate.parse("2026-12-27"), find(5).getCheckInDate());
+    assertEquals(0, find(5).getChangeCount());
+  }
+
+  @Test
+  void cx17_cancelledCannotChangeRoom() {
+    service.cancel(5L);
+    ApiException ex = assertThrows(ApiException.class, () -> changeRoomJson(5, "4"));
+    assertEquals(HttpStatus.CONFLICT, ex.getStatus());
   }
 }

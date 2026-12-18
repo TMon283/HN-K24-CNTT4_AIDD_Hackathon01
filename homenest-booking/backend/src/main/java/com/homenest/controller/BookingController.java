@@ -1,6 +1,7 @@
 package com.homenest.controller;
 
 import com.homenest.dto.ChangeDateRequest;
+import com.homenest.dto.ChangeRoomRequest;
 import com.homenest.dto.CreateBookingRequest;
 import com.homenest.dto.DateChangeResponse;
 import com.homenest.model.Booking;
@@ -49,6 +50,12 @@ public class BookingController {
   @PostMapping("/{id}/cancel")
   public Map<String, Booking> cancel(@PathVariable Long id) {
     return Map.of("booking", bookingService.cancel(id));
+  }
+
+  @PostMapping("/{id}/change-room")
+  public Map<String, Booking> changeRoom(
+      @PathVariable Long id, @RequestBody(required = false) ChangeRoomRequest request) {
+    return Map.of("booking", bookingService.changeRoom(id, request));
   }
 
   @GetMapping("/{id}/date-changes")

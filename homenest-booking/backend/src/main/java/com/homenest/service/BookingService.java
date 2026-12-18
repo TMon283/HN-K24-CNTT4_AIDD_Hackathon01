@@ -1,6 +1,8 @@
 package com.homenest.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.homenest.dto.ChangeDateRequest;
+import com.homenest.dto.ChangeRoomRequest;
 import com.homenest.dto.CreateBookingRequest;
 import com.homenest.dto.DateChangeResponse;
 import com.homenest.exception.ApiException;
@@ -237,6 +239,39 @@ public class BookingService {
     booking.setRefundAmount((int) (booking.getRoomCharge() - cancelFee));
     booking.setCancelledDate(today);
     booking.setStatus(BookingStatus.CANCELLED);
+    return bookingRepository.save(booking);
+  }
+
+  /** Same-type room change (QD1-QD7): only room_id changes; price, dates, changeCount, changeFee stay; no history. */
+  @Transactional
+  public Booking changeRoom(Long id, ChangeRoomRequest request) {
+    JsonNode raw = request == null ? null : request.getTargetRoomId();
+    if (raw == null || raw.isNull()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "targetRoomId is required");
+    }
+    if (!raw.isIntegralNumber() || !raw.canConvertToLong()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "targetRoomId must be an integer");
+    }
+    Booking booking = findBookingOrThrow(id);
+    if (booking.getStatus() != BookingStatus.BOOKED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BOOKED bookings can change room");
+    }
+    if (booking.getCheckInDate().isBefore(getToday())) {
+      throw new ApiException(HttpStatus.CONFLICT, "Check-in date has passed");
+    }
+    Room target = roomRepository.findById(raw.longValue())
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Room not found"));
+    Room current = booking.getRoom();
+    if (target.getId().equals(current.getId())) {
+      throw new ApiException(HttpStatus.CONFLICT, "Target room must be different from current room");
+    }
+    if (target.getRoomType() != current.getRoomType()) {
+      throw new ApiException(HttpStatus.CONFLICT, "Target room must be the same room type");
+    }
+    if (hasConflict(target.getId(), booking.getCheckInDate(), booking.getCheckOutDate())) {
+      throw new ApiException(HttpStatus.CONFLICT, "Target room is already booked for these nights");
+    }
+    booking.setRoom(target);
     return bookingRepository.save(booking);
   }
 
