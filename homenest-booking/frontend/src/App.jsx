@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import {
+  cancelBooking,
   changeBookingDate,
+  changeBookingRoom,
   checkInBooking,
   createBooking,
   fetchBookings,
+  fetchDailyReport,
   fetchDateChanges,
   fetchHealth,
   fetchRooms,
@@ -38,10 +41,18 @@ export default function App() {
   const [filters, setFilters] = useState({ status: "", date: "", minNights: "" });
   const [banner, setBanner] = useState(null);
   const [busyId, setBusyId] = useState(null);
-  // panel below the table: { type: "date" | "history", booking }
+  // panel below the table: { type: "date" | "history" | "room", booking }
   const [panel, setPanel] = useState(null);
   const [newCheckInDate, setNewCheckInDate] = useState("");
   const [history, setHistory] = useState([]);
+  const [targetRoomId, setTargetRoomId] = useState("");
+  const [reportDate, setReportDate] = useState("");
+  const [report, setReport] = useState(null);
+  const [reportLoading, setReportLoading] = useState(false);
+
+  // only same-type rooms other than the current one (backend still validates)
+  const roomChoices = (booking) =>
+    rooms.filter((room) => room.roomType === booking.room?.roomType && room.id !== booking.room?.id);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -120,6 +131,60 @@ export default function App() {
     }
   }
 
+  async function handleCancel(booking) {
+    if (!window.confirm(`Huỷ đơn #${booking.id} của khách ${booking.guestName}?`)) return;
+    setBusyId(booking.id);
+    try {
+      const data = await cancelBooking(booking.id);
+      setBanner({
+        type: "ok",
+        text: `Đã huỷ đơn #${booking.id}. Tiền phạt: ${money(data.booking.cancelFee)}, tiền hoàn: ${money(data.booking.refundAmount)}`,
+      });
+      if (panel?.booking.id === booking.id) setPanel(null);
+      await refreshList();
+      if (report) await loadReport(report.date);
+    } catch (err) {
+      setBanner({ type: "err", text: `Huỷ đơn thất bại: ${err.message}` });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function openChangeRoom(booking) {
+    const choices = roomChoices(booking);
+    setTargetRoomId(choices.length > 0 ? String(choices[0].id) : "");
+    setPanel({ type: "room", booking });
+  }
+
+  async function handleChangeRoom(event) {
+    event.preventDefault();
+    const booking = panel.booking;
+    setBusyId(booking.id);
+    try {
+      const data = await changeBookingRoom(booking.id, Number(targetRoomId));
+      setBanner({ type: "ok", text: `Đã chuyển đơn #${booking.id} sang ${data.booking.room?.name}` });
+      setPanel(null);
+      await refreshList();
+      if (report) await loadReport(report.date);
+    } catch (err) {
+      setBanner({ type: "err", text: `Đổi phòng thất bại: ${err.message}` });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function loadReport(date) {
+    setReportLoading(true);
+    try {
+      setReport(await fetchDailyReport(date));
+    } catch (err) {
+      setReport(null);
+      setBanner({ type: "err", text: `Không thể lấy báo cáo: ${err.message}` });
+    } finally {
+      setReportLoading(false);
+    }
+  }
+
   function changeFilter(field, value) {
     const next = { ...filters, [field]: value };
     setFilters(next);
@@ -184,7 +249,7 @@ export default function App() {
         <table>
           <thead>
             <tr>
-              <th>ID</th><th>Phòng</th><th>Khách</th><th>Nhận → Trả</th><th>Tiền phòng</th><th>Phí đổi</th><th>Trạng thái</th><th>Thao tác</th>
+              <th>ID</th><th>Phòng</th><th>Khách</th><th>Nhận → Trả</th><th>Tiền phòng</th><th>Phí đổi</th><th>Tiền phạt</th><th>Tiền hoàn</th><th>Trạng thái</th><th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -196,6 +261,8 @@ export default function App() {
                 <td>{booking.checkInDate} → {booking.checkOutDate}</td>
                 <td>{money(booking.roomCharge)}</td>
                 <td>{money(booking.changeFee)}</td>
+                <td>{booking.status === "CANCELLED" ? money(booking.cancelFee) : "—"}</td>
+                <td>{booking.status === "CANCELLED" ? money(booking.refundAmount) : "—"}</td>
                 <td>{STATUS_LABELS[booking.status] || booking.status}</td>
                 <td>
                   {booking.status === "BOOKED" && (
@@ -205,6 +272,12 @@ export default function App() {
                       </button>
                       <button type="button" className="secondary" disabled={busyId === booking.id} onClick={() => openChangeDate(booking)}>
                         Đổi ngày
+                      </button>
+                      <button type="button" className="secondary" disabled={busyId === booking.id} onClick={() => openChangeRoom(booking)}>
+                        Đổi phòng
+                      </button>
+                      <button type="button" className="secondary" disabled={busyId === booking.id} onClick={() => handleCancel(booking)}>
+                        Huỷ
                       </button>
                     </>
                   )}
@@ -239,6 +312,38 @@ export default function App() {
         </div>
       )}
 
+      {panel?.type === "room" && (
+        <div className="card">
+          <h3>Đổi phòng cùng hạng – đơn #{panel.booking.id}</h3>
+          <p>
+            Phòng hiện tại: {panel.booking.room?.name} ({ROOM_TYPE_LABELS[panel.booking.room?.roomType]}) ·{" "}
+            {panel.booking.checkInDate} → {panel.booking.checkOutDate}. Giá đêm và tiền phòng giữ nguyên.
+          </p>
+          {roomChoices(panel.booking).length === 0 ? (
+            <p>Không có phòng khác cùng hạng.</p>
+          ) : (
+            <form onSubmit={handleChangeRoom}>
+              <label>
+                Phòng mới{" "}
+                <select value={targetRoomId} onChange={(e) => setTargetRoomId(e.target.value)}>
+                  {roomChoices(panel.booking).map((room) => (
+                    <option key={room.id} value={room.id}>
+                      {room.name} ({money(room.nightlyRate)}/đêm)
+                    </option>
+                  ))}
+                </select>
+              </label>{" "}
+              <button type="submit" disabled={busyId === panel.booking.id}>
+                {busyId === panel.booking.id ? "Đang xử lý..." : "Xác nhận"}
+              </button>{" "}
+              <button type="button" className="secondary" onClick={() => setPanel(null)}>
+                Đóng
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+
       {panel?.type === "history" && (
         <div className="card">
           <h3>Lịch sử đổi ngày – đơn #{panel.booking.id}</h3>
@@ -270,6 +375,34 @@ export default function App() {
           </button>
         </div>
       )}
+
+      <div className="card">
+        <h3>Báo cáo theo ngày</h3>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            loadReport(reportDate);
+          }}
+        >
+          <label>
+            Ngày <input type="date" value={reportDate} onChange={(e) => setReportDate(e.target.value)} />
+          </label>{" "}
+          <button type="submit" disabled={reportLoading}>
+            {reportLoading ? "Đang tải..." : "Xem báo cáo"}
+          </button>
+        </form>
+        {report && (
+          <table>
+            <tbody>
+              <tr><th>Ngày</th><td>{report.date}</td></tr>
+              <tr><th>Số phòng có khách</th><td>{report.occupiedRooms} / {report.totalRooms}</td></tr>
+              <tr><th>Công suất</th><td>{report.occupancyRate}%</td></tr>
+              <tr><th>Doanh thu phòng</th><td>{money(report.roomRevenue)}</td></tr>
+              <tr><th>Tiền phạt huỷ</th><td>{money(report.cancellationFees)}</td></tr>
+            </tbody>
+          </table>
+        )}
+      </div>
     </div>
   );
 }

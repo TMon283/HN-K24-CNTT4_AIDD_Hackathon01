@@ -41,6 +41,25 @@ export async function fetchDateChanges(id) {
   return parseResponse(await fetch(`/api/bookings/${id}/date-changes`));
 }
 
+export async function cancelBooking(id) {
+  return parseResponse(await fetch(`/api/bookings/${id}/cancel`, { method: "POST" }));
+}
+
+export async function changeBookingRoom(id, targetRoomId) {
+  return parseResponse(
+    await fetch(`/api/bookings/${id}/change-room`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetRoomId }),
+    })
+  );
+}
+
+export async function fetchDailyReport(date) {
+  const params = new URLSearchParams({ date });
+  return parseResponse(await fetch(`/api/reports/daily?${params.toString()}`));
+}
+
 export async function createBooking(payload) {
   return parseResponse(
     await fetch("/api/bookings", {
